@@ -101,6 +101,8 @@ mvn -q -o package -DskipTests        # from the repo root; offline `install` fai
 - **Executions from samples:** the app samples every ~1 s, so executions shorter than that are undercounted and look
   like ~1 s each (seen: 242 "1 s" executions for 1,440,000 real ones of 0.125 ms). Show "≥ N" / "< 1 s" and no Cause
   when most executions are seen in a single sample (`PeriodComparison.Executions.isShort`).
+- **`.gitignore` hides `store/entity/database`:** the rule `database` (the owner's history folder) also matches that
+  source package, so a new entity there is left out by `git add -A`: add it with `git add -f` and check `git status`.
 - Do not use the owner's real data (`configuration/`, `database/`, `filters.yaml` of their install) in commits,
   and work on copies of it in tests.
 

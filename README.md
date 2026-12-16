@@ -24,6 +24,8 @@ report to count on. This fork exists to keep that tool alive and to give somethi
   "(empty)" values
 - **PL/SQL source of every SQL**: `OWNER.PACKAGE.PROCEDURE (line N)` where the SQL is written, in the tooltips, SQL
   details and Top SQL
+- **Real executions** of every SQL (Oracle): executions and time per execution from `v$sqlstats`, read every 10
+  minutes, next to the estimate from the samples, in Top SQL, Compare and the SQL details
 - **History**: the local history of every connection, back to any day it was collected
 - **Compare**: two periods side by side (before / after a deploy, yesterday x today, two runs of a batch), by wait
   class and by SQL_ID, module, session...; detects **execution plan changes** and tells whether a SQL went up

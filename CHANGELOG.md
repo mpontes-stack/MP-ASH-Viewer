@@ -2,6 +2,23 @@
 
 Changes in each version of MP-ASH-Viewer. Downloads: [Releases](https://github.com/mpontes-stack/MP-ASH-Viewer/releases).
 
+## 1.6.0 (2026-12-16)
+
+New:
+
+- **Real executions of the SQL** (Oracle): **Execs** and **Time/exec** from `v$sqlstats` in Top sql, in Compare (by
+  SQL_ID, A and B), in the SQL details (also CPU and buffer gets per execution) and in the Top SQL CSV. Every 10
+  minutes, with the SQL texts, the app reads the counters of the SQL_IDs seen in the last 30 minutes (summed per
+  SQL_ID, no SQL text: a light query) and keeps them in the local history; the difference between two readings is
+  what the SQL really did, loops of short executions included (test: 461,423 executions of 313 µs in 2 minutes).
+  The values appear when the selection holds two readings; "≥ N" when part of the time is unknown (SQL first read
+  inside it, cursor reloaded, app closed for a while). They count every execution of the SQL in the database,
+  whatever the filters. Purge and history backup / import include them. New grant in `docs/ashv-grants.sql`:
+  `v$sqlstats`.
+- The executions counted from the samples are now called **Est. execs** and **Est. time/exec** (estimates: a loop
+  of short executions is mostly not seen by the 1 s samples). The columns of one number are as narrow as their title.
+- **Check for updates** in the About window: compares the version with the latest GitHub release and opens its page.
+
 ## 1.5.0 (2026-11-12)
 
 New:
