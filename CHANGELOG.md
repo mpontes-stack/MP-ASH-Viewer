@@ -2,6 +2,15 @@
 
 Changes in each version of MP-ASH-Viewer. Downloads: [Releases](https://github.com/mpontes-stack/MP-ASH-Viewer/releases).
 
+## 1.6.1 (2026-12-16)
+
+Changed:
+
+- Real **Time/exec** shows **running** when the SQL used time in the period but no execution started in it: a long
+  execution that started before (`v$sqlstats` counts an execution when it starts), e.g. a job of
+  `DBMS_PARALLEL_EXECUTE`. Before it showed "—". In Top sql, Compare and the SQL details.
+- Long tooltips of the table columns (Execs, Est. execs, PL/SQL source, Cause...) are shown in several lines.
+
 ## 1.6.0 (2026-12-16)
 
 New:
