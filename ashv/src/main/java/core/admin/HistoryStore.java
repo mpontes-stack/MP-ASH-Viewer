@@ -292,6 +292,15 @@ public final class HistoryStore {
                 }
             }
         }
+        // readings of v$sqlstats: one every 10 minutes, few
+        PrimaryIndex<Long, store.entity.database.SqlStatsSnap> stats = core.sqlstats.SqlStats.index(store);
+        if (stats != null) {
+            try (EntityCursor<Long> keys = stats.keys(0L, true, cutoff, false)) {
+                for (Long k = keys.first(); k != null; k = keys.next()) {
+                    keys.delete();
+                }
+            }
+        }
         progress.update(Step.DELETE, total, total);
         store.sync();
         return samplesToDelete;

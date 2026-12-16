@@ -121,6 +121,9 @@ public class ComparePanel extends JPanel implements IDetailPanel {
     private boolean pending;
     private PeriodComparison last;
     private IProfile lastProfile;
+    /** Real executions of the periods (v$sqlstats), null when not known; set with {@link #last} */
+    private core.sqlstats.SqlStats.Period realA;
+    private core.sqlstats.SqlStats.Period realB;
     private ItemsModel lastItems;
     private boolean updatingBox;
     /** Pickers changed by the panel, not by the user */
@@ -462,12 +465,17 @@ public class ComparePanel extends JPanel implements IDetailPanel {
 
         Thread t = new Thread(() -> {
             PeriodComparison result;
+            core.sqlstats.SqlStats.Period[] real = new core.sqlstats.SqlStats.Period[2];
             try {
                 result = PeriodComparison.load(storeManager, iProfile, matcher, a, b, DIMENSIONS,
                         () -> generation.get() != gen);
                 if (result != null) {
                     lookupPlsqlNames(result);
                 }
+                // real executions of the SQL_IDs (readings of v$sqlstats every 10 minutes)
+                boolean oracle = iProfile != null && IProfile.isOracle(iProfile.getProfileName());
+                real[0] = oracle ? core.sqlstats.SqlStats.period(storeManager, a[0], a[1]) : null;
+                real[1] = oracle ? core.sqlstats.SqlStats.period(storeManager, b[0], b[1]) : null;
             } catch (Exception e) {
                 log.error("Compare periods", e);
                 SwingUtilities.invokeLater(() -> {
@@ -480,7 +488,11 @@ public class ComparePanel extends JPanel implements IDetailPanel {
             }
             if (result != null) {
                 SwingUtilities.invokeLater(() -> {
-                    if (generation.get() == gen) show(result, iProfile);
+                    if (generation.get() == gen) {
+                        realA = real[0];
+                        realB = real[1];
+                        show(result, iProfile);
+                    }
                 });
             }
         }, "compare-periods");
@@ -534,7 +546,9 @@ public class ComparePanel extends JPanel implements IDetailPanel {
         if (gui.filter.EmptyToggle.isHide()) { // "Hide (empty)": sessions without a value of the column
             items = items.stream().filter(i -> !i.getValue().isEmpty()).collect(java.util.stream.Collectors.toList());
         }
-        ItemsModel model = new ItemsModel(label(dimension), items, last, measure);
+        boolean bySqlId = lastProfile != null && dimension.equalsIgnoreCase(lastProfile.getSqlIdColName());
+        ItemsModel model = bySqlId ? new ItemsModel(label(dimension), items, last, measure, realA, realB)
+                : new ItemsModel(label(dimension), items, last, measure);
         lastItems = model;
         JXTable table = table(model);
         if (core.plsql.PlsqlNames.isPlsqlColumn(dimension)) { // OWNER.PACKAGE.PROCEDURE instead of the ids
@@ -752,7 +766,9 @@ public class ComparePanel extends JPanel implements IDetailPanel {
             for (int col = 0; col < lastItems.getColumnCount(); col++) {
                 if (!exported(col)) continue;
                 Object v = lastItems.getValueAt(row, col);
-                values.add(v instanceof Double && ((Double) v).isNaN() ? null : v);
+                boolean unknownReal = (col == ItemsModel.COL_REXEC_A || col == ItemsModel.COL_REXEC_B)
+                        && lastItems.real(row, col == ItemsModel.COL_REXEC_A) == null;
+                values.add(unknownReal || v instanceof Double && ((Double) v).isNaN() ? null : v);
             }
             rows.add(values.toArray());
         }
@@ -764,8 +780,16 @@ public class ComparePanel extends JPanel implements IDetailPanel {
 
     /** CSV without the bar and, when not shown, the plan */
     private boolean exported(int col) {
-        return col != ItemsModel.COL_BAR && (col != ItemsModel.COL_PLAN || lastItems.showPlans)
-                && (col < ItemsModel.COL_CAUSE || col > ItemsModel.COL_TPE_B || lastItems.showExecs);
+        if (col == ItemsModel.COL_BAR) {
+            return false;
+        }
+        if (col == ItemsModel.COL_PLAN) {
+            return lastItems.showPlans;
+        }
+        if (col >= ItemsModel.COL_REXEC_A && col <= ItemsModel.COL_RTPE_B) {
+            return lastItems.showReal;
+        }
+        return col < ItemsModel.COL_CAUSE || col > ItemsModel.COL_TPE_B || lastItems.showExecs;
     }
 
     private static JXTable table(ItemsModel model) {
@@ -810,6 +834,19 @@ public class ComparePanel extends JPanel implements IDetailPanel {
         table.getColumnExt(ItemsModel.COL_EXEC_B).setToolTipText(execsTip);
         table.getColumnExt(ItemsModel.COL_TPE_A).setToolTipText(tpeTip);
         table.getColumnExt(ItemsModel.COL_TPE_B).setToolTipText(tpeTip);
+        String rexecTip = Labels.getLabel("gui.compare.col.rexec.tooltip");
+        String rtpeTip = Labels.getLabel("gui.compare.col.rtpe.tooltip");
+        table.getColumnExt(ItemsModel.COL_REXEC_A).setToolTipText(readingsTip(rexecTip, model.realA));
+        table.getColumnExt(ItemsModel.COL_REXEC_B).setToolTipText(readingsTip(rexecTip, model.realB));
+        table.getColumnExt(ItemsModel.COL_RTPE_A).setToolTipText(readingsTip(rtpeTip, model.realA));
+        table.getColumnExt(ItemsModel.COL_RTPE_B).setToolTipText(readingsTip(rtpeTip, model.realB));
+        // columns of one number: as wide as their header
+        java.awt.FontMetrics header = table.getTableHeader().getFontMetrics(table.getTableHeader().getFont());
+        for (int i = ItemsModel.COL_REXEC_A; i <= ItemsModel.COL_TPE_B; i++) {
+            int w = Math.max(64, header.stringWidth(model.getColumnName(i)) + 24);
+            table.getColumnExt(i).setPreferredWidth(w);
+            table.getColumnExt(i).setMaxWidth(w + 30);
+        }
         table.getColumnExt(ItemsModel.COL_CAUSE).setToolTipText(Labels.getLabel("gui.compare.col.cause.tooltip"));
         // hide after taking the columns by index (view index = model index while all are visible)
         List<org.jdesktop.swingx.table.TableColumnExt> columns = new ArrayList<>();
@@ -817,10 +854,16 @@ public class ComparePanel extends JPanel implements IDetailPanel {
             columns.add(table.getColumnExt(i));
         }
         for (int i = ItemsModel.COL_CAUSE; i <= ItemsModel.COL_TPE_B; i++) {
-            columns.get(i).setVisible(model.showExecs);
+            boolean real = i >= ItemsModel.COL_REXEC_A && i <= ItemsModel.COL_RTPE_B;
+            columns.get(i).setVisible(real ? model.showReal : model.showExecs);
         }
         columns.get(ItemsModel.COL_PLAN).setVisible(model.showPlans);
         return table;
+    }
+
+    /** Tooltip of a real column with the readings of its period ("—" when the period has none) */
+    private static String readingsTip(String format, core.sqlstats.SqlStats.Period period) {
+        return String.format(format, period == null ? "—" : gui.util.Ui.period(period.getFrom(), period.getTo()));
     }
 
     static Color increaseColor(boolean dark) {
@@ -932,6 +975,21 @@ public class ComparePanel extends JPanel implements IDetailPanel {
         return s / 3600 + "h" + String.format(" %02dmin", (s % 3600) / 60);
     }
 
+    /** Time per execution read from the database: µs and ms below a second, "—" when unknown */
+    public static String preciseTime(double seconds) {
+        if (Double.isNaN(seconds)) {
+            return "—";
+        }
+        if (seconds < 0.001) {
+            return new DecimalFormat("0", SYMBOLS).format(seconds * 1e6) + "µs";
+        }
+        if (seconds < 1) {
+            double ms = seconds * 1000;
+            return new DecimalFormat(ms < 10 ? "0.##" : ms < 100 ? "0.#" : "0", SYMBOLS).format(ms) + "ms";
+        }
+        return time(seconds);
+    }
+
     static String percent(double value) {
         return new DecimalFormat("+0;-0", SYMBOLS).format(value) + "%";
     }
@@ -953,6 +1011,13 @@ public class ComparePanel extends JPanel implements IDetailPanel {
                 setText(Double.isNaN(v) ? "—" : percent(v));
             } else if (modelCol == ItemsModel.COL_DELTA) {
                 setText(signed(v, measure));
+            } else if (modelCol == ItemsModel.COL_REXEC_A || modelCol == ItemsModel.COL_REXEC_B) {
+                // "≥": part of the period is unknown (first read inside it, cursor reloaded, no reading for a while)
+                core.sqlstats.SqlStats.Stat st = ((ItemsModel) table.getModel()).real(table.convertRowIndexToModel(row),
+                        modelCol == ItemsModel.COL_REXEC_A);
+                setText(st == null ? "—" : (st.isComplete() ? "" : "≥ ") + new DecimalFormat("#,##0", SYMBOLS).format(v));
+            } else if (modelCol == ItemsModel.COL_RTPE_A || modelCol == ItemsModel.COL_RTPE_B) {
+                setText(preciseTime(v));
             } else if (modelCol == ItemsModel.COL_EXEC_A || modelCol == ItemsModel.COL_EXEC_B) {
                 // short executions: the samples see at most one per interval, the count is a minimum
                 boolean isShort = ((ItemsModel) table.getModel()).isShort(table.convertRowIndexToModel(row), modelCol == ItemsModel.COL_EXEC_A);
@@ -1102,12 +1167,18 @@ public class ComparePanel extends JPanel implements IDetailPanel {
         static final int COL_SHARE = 7;
         static final int COL_STATE = 8;
         static final int COL_CAUSE = 9;
-        static final int COL_EXEC_A = 10;
-        static final int COL_EXEC_B = 11;
-        static final int COL_TPE_A = 12;
-        static final int COL_TPE_B = 13;
-        static final int COL_PLAN = 14;
-        static final int COL_EVENT = 15;
+        /** Real executions and time per execution (readings of v$sqlstats) */
+        static final int COL_REXEC_A = 10;
+        static final int COL_REXEC_B = 11;
+        static final int COL_RTPE_A = 12;
+        static final int COL_RTPE_B = 13;
+        /** Estimated from the samples */
+        static final int COL_EXEC_A = 14;
+        static final int COL_EXEC_B = 15;
+        static final int COL_TPE_A = 16;
+        static final int COL_TPE_B = 17;
+        static final int COL_PLAN = 18;
+        static final int COL_EVENT = 19;
 
         private final String valueName;
         private final List<PeriodComparison.Item> items;
@@ -1115,6 +1186,11 @@ public class ComparePanel extends JPanel implements IDetailPanel {
         final boolean showPlans;
         /** Execution columns shown: SQL_ID with executions collected */
         final boolean showExecs;
+        /** Real values of each period (v$sqlstats), null when not known (other columns or no readings) */
+        final core.sqlstats.SqlStats.Period realA;
+        final core.sqlstats.SqlStats.Period realB;
+        /** Real execution columns shown: the SQL_ID column with readings in A or B */
+        final boolean showReal;
         private final double totalA;
         private final double totalB;
         final PeriodComparison.Measure measure;
@@ -1123,14 +1199,30 @@ public class ComparePanel extends JPanel implements IDetailPanel {
 
         ItemsModel(String valueName, List<PeriodComparison.Item> items, PeriodComparison result,
                    PeriodComparison.Measure measure) {
+            this(valueName, items, result, measure, null, null);
+        }
+
+        ItemsModel(String valueName, List<PeriodComparison.Item> items, PeriodComparison result,
+                   PeriodComparison.Measure measure, core.sqlstats.SqlStats.Period realA,
+                   core.sqlstats.SqlStats.Period realB) {
             this.valueName = valueName;
             this.items = items;
+            this.realA = realA;
+            this.realB = realB;
+            this.showReal = realA != null || realB != null;
             this.showExecs = result.hasExecs() && items.stream().anyMatch(i -> i.getExecutionsA() >= 0 || i.getExecutionsB() >= 0);
             this.showPlans = result.hasPlans() && items.stream().anyMatch(i -> !i.getPlansB().isEmpty() || !i.getPlansA().isEmpty());
             this.totalA = result.getA().total(measure);
             this.totalB = result.getB().total(measure);
             this.measure = measure;
             this.maxValue = items.stream().mapToDouble(i -> Math.max(i.getA(), i.getB())).max().orElse(0);
+        }
+
+        /** Real values of the SQL_ID of the row in A or B, null when unknown */
+        core.sqlstats.SqlStats.Stat real(int row, boolean periodA) {
+            core.sqlstats.SqlStats.Period p = periodA ? realA : realB;
+            core.sqlstats.SqlStats.Stat st = p == null ? null : p.get(items.get(row).getValue());
+            return st == null || st.isUnknown() ? null : st;
         }
 
         boolean isShort(int row, boolean periodA) {
@@ -1170,7 +1262,7 @@ public class ComparePanel extends JPanel implements IDetailPanel {
         }
 
         @Override public int getRowCount() { return items.size(); }
-        @Override public int getColumnCount() { return 16; }
+        @Override public int getColumnCount() { return 20; }
 
         @Override
         public String getColumnName(int column) {
@@ -1185,6 +1277,10 @@ public class ComparePanel extends JPanel implements IDetailPanel {
                 case COL_SHARE: return Labels.getLabel("gui.compare.col.share");
                 case COL_STATE: return Labels.getLabel("gui.compare.col.state");
                 case COL_CAUSE: return Labels.getLabel("gui.compare.col.cause");
+                case COL_REXEC_A: return Labels.getLabel("gui.compare.col.rexec.a");
+                case COL_REXEC_B: return Labels.getLabel("gui.compare.col.rexec.b");
+                case COL_RTPE_A: return Labels.getLabel("gui.compare.col.rtpe.a");
+                case COL_RTPE_B: return Labels.getLabel("gui.compare.col.rtpe.b");
                 case COL_EXEC_A: return Labels.getLabel("gui.compare.col.exec.a");
                 case COL_EXEC_B: return Labels.getLabel("gui.compare.col.exec.b");
                 case COL_TPE_A: return Labels.getLabel("gui.compare.col.tpe.a");
@@ -1201,7 +1297,7 @@ public class ComparePanel extends JPanel implements IDetailPanel {
 
         @Override
         public Class<?> getColumnClass(int column) {
-            return (column >= COL_A && column <= COL_SHARE) || (column >= COL_EXEC_A && column <= COL_TPE_B)
+            return (column >= COL_A && column <= COL_SHARE) || (column >= COL_REXEC_A && column <= COL_TPE_B)
                     ? Double.class : String.class;
         }
 
@@ -1219,6 +1315,16 @@ public class ComparePanel extends JPanel implements IDetailPanel {
                 case COL_SHARE: return totalB == 0 ? 0.0 : item.getB() * 100 / totalB;
                 case COL_STATE: return Labels.getLabel("gui.compare.state." + item.getState().name().toLowerCase());
                 case COL_CAUSE: return Labels.getLabel("gui.compare.cause." + item.getCause().name().toLowerCase());
+                case COL_REXEC_A:
+                case COL_REXEC_B: {
+                    core.sqlstats.SqlStats.Stat st = real(row, column == COL_REXEC_A);
+                    return st == null ? -1.0 : (double) st.getExecutions();
+                }
+                case COL_RTPE_A:
+                case COL_RTPE_B: {
+                    core.sqlstats.SqlStats.Stat st = real(row, column == COL_RTPE_A);
+                    return st == null ? Double.NaN : st.secondsPerExecution();
+                }
                 case COL_EXEC_A: return (double) item.getExecutionsA();
                 case COL_EXEC_B: return (double) item.getExecutionsB();
                 case COL_TPE_A: return item.getTimePerExecA();

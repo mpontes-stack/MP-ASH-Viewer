@@ -72,6 +72,11 @@ mvn -q -o package -DskipTests        # from the repo root; offline `install` fai
   `ParamStringString` under the key `PLSQL_SRC:<sql_id>` (value `object_id|line|name`, "" = not PL/SQL;
   `|old` when the package changed after the cursor's first parse: `program_line#` is of that parse, so only
   OWNER.PACKAGE is kept and it is read again later). In the CDB root, SQL of PDBs gets no source.
+  The same run reads `v$sqlstats` (executions, elapsed, CPU, buffer gets summed per SQL_ID) for the SQL_IDs of the
+  last 30 minutes of samples (`core/sqlstats/SqlStats`), kept as one `SqlStatsSnap` per reading (key = time of the
+  last sample, database clock). Differences between readings are the real "Execs" / "Time/exec" of Top sql, Compare
+  (by SQL_ID) and SQL details; "≥" when an interval is unknown (SQL first read, cursor reloaded, gap > 25 min).
+  Purge and history export / import include the readings.
   `PLSQL_SOURCE` (`PlsqlSource.COLUMN`) is a column that is not collected: `AshFilter.Matcher.column(name)` returns a
   marker column whose `getValue` maps the SQL_ID of the row to its source; use `matcher.column` instead of looking up
   the column profiles where Group by, Compare by and the filters read values.

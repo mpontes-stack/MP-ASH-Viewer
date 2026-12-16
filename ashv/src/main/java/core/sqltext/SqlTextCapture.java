@@ -8,7 +8,8 @@ import lombok.extern.slf4j.Slf4j;
 /**
  * Every 10 minutes, the texts of the SQL_IDs collected since the last run are read from v$sql (in batches) and kept
  * in the local history, before they age out of the shared pool. The tooltips and "Copiar texto do SQL" of every
- * screen read that history first, also days later and when only the history is open.
+ * screen read that history first, also days later and when only the history is open. The same run reads the counters
+ * of v$sqlstats (real executions and times: core.sqlstats.SqlStats).
  */
 @Slf4j
 public final class SqlTextCapture {
@@ -50,6 +51,11 @@ public final class SqlTextCapture {
             }
         } catch (Exception e) {
             log.error("SQL text capture", e);
+        }
+        try {
+            texts.captureStats();
+        } catch (Exception e) {
+            log.error("SQL stats capture", e);
         }
     }
 }

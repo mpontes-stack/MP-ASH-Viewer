@@ -63,6 +63,8 @@ public class MonitorGantt2 extends JPanel implements IDetailPanel {
     /** Executions per SQL_ID of the selection; null when SQL_EXEC_ID is not collected (columns hidden) */
     private volatile Map<String, PeriodComparison.ExecutionStats> execStats;
     private volatile boolean execStatsTooLong;
+    /** Real executions of the selection (readings of v$sqlstats), null when fewer than two readings fall in it */
+    private volatile core.sqlstats.SqlStats.Period realStats;
     private String[][] columnNamesSessions = {{"Activity %", "Session ID", "Session Serial#", "Username", "Program"}};
 
     @Getter @Setter private String waitClassG = "";
@@ -184,6 +186,9 @@ public class MonitorGantt2 extends JPanel implements IDetailPanel {
     private void loadExecStats(GanttParam ganttParam) {
         execStats = null;
         execStatsTooLong = false;
+        realStats = iProfile != null && IProfile.isOracle(iProfile.getProfileName())
+                ? core.sqlstats.SqlStats.period(storeManager, (long) ganttParam.getBeginTime(), (long) ganttParam.getEndTime())
+                : null;
         boolean collected = iProfile != null && storeManager.getConfigurationManager().getCurrentConfiguration()
                 .getSqlColProfileList().stream().anyMatch(c -> c.getColName().equalsIgnoreCase("SQL_EXEC_ID"));
         if (!collected || ashFilter == null) {
@@ -226,26 +231,66 @@ public class MonitorGantt2 extends JPanel implements IDetailPanel {
         }
     }
 
-    /** The 3 columns of the SQL table plus Execs and Time/exec */
-    private Object[][] withExecutions(Object[][] data) {
-        Map<String, PeriodComparison.ExecutionStats> stats = execStats;
+    /** Real executions of a SQL_ID: "≥" when part of the period is unknown */
+    private static ExecCell realExecs(core.sqlstats.SqlStats.Stat st, java.text.DecimalFormat count) {
+        if (st == null || st.isUnknown()) {
+            return new ExecCell(-1, "—");
+        }
+        return new ExecCell(st.getExecutions(), (st.isComplete() ? "" : "≥ ") + count.format(st.getExecutions()));
+    }
+
+    private static ExecCell realTime(core.sqlstats.SqlStats.Stat st) {
+        double t = st == null || st.isUnknown() ? Double.NaN : st.secondsPerExecution();
+        return new ExecCell(Double.isNaN(t) ? -1 : t, gui.compare.ComparePanel.preciseTime(t));
+    }
+
+    /**
+     * The 3 columns of the SQL table plus, when known, the real Execs and Time/exec (v$sqlstats) and the estimated
+     * ones (samples)
+     */
+    private Object[][] withExecutions(Object[][] data, core.sqlstats.SqlStats.Period real,
+                                      Map<String, PeriodComparison.ExecutionStats> stats) {
         java.text.DecimalFormat count = new java.text.DecimalFormat("#,##0");
+        int width = 3 + (real != null ? 2 : 0) + (stats != null ? 2 : 0);
         Object[][] out = new Object[data.length][];
         for (int r = 0; r < data.length; r++) {
-            out[r] = Arrays.copyOf(data[r], 5);
-            PeriodComparison.ExecutionStats e = stats.get(String.valueOf(data[r][1]));
+            out[r] = Arrays.copyOf(data[r], width);
+            String sqlId = String.valueOf(data[r][1]);
+            int c = 3;
+            if (real != null) {
+                core.sqlstats.SqlStats.Stat st = real.get(sqlId);
+                out[r][c++] = realExecs(st, count);
+                out[r][c++] = realTime(st);
+            }
+            if (stats == null) {
+                continue;
+            }
+            PeriodComparison.ExecutionStats e = stats.get(sqlId);
             if (e == null) {
-                out[r][3] = new ExecCell(-1, "—");
-                out[r][4] = new ExecCell(-1, "—");
+                out[r][c++] = new ExecCell(-1, "—");
+                out[r][c] = new ExecCell(-1, "—");
             } else if (e.isShort()) {
-                out[r][3] = new ExecCell(e.getCount(), "≥ " + count.format(e.getCount()));
-                out[r][4] = new ExecCell(0.5, Labels.getLabel("gui.compare.short"));
+                out[r][c++] = new ExecCell(e.getCount(), "≥ " + count.format(e.getCount()));
+                out[r][c] = new ExecCell(0.5, Labels.getLabel("gui.compare.short"));
             } else {
-                out[r][3] = new ExecCell(e.getCount(), count.format(e.getCount()));
-                out[r][4] = new ExecCell(e.getSecondsPerExecution(), gui.compare.ComparePanel.time(e.getSecondsPerExecution()));
+                out[r][c++] = new ExecCell(e.getCount(), count.format(e.getCount()));
+                out[r][c] = new ExecCell(e.getSecondsPerExecution(), gui.compare.ComparePanel.time(e.getSecondsPerExecution()));
             }
         }
         return out;
+    }
+
+    /** Readings used for the real values, e.g. "09:00 – 09:20" */
+    private static String readings(core.sqlstats.SqlStats.Period real) {
+        return gui.util.Ui.period(real.getFrom(), real.getTo());
+    }
+
+    /** Narrow column for a number: as wide as its header */
+    private static void narrow(JXTable table, int col) {
+        java.awt.FontMetrics fm = table.getTableHeader().getFontMetrics(table.getTableHeader().getFont());
+        int w = Math.max(64, fm.stringWidth(String.valueOf(table.getColumnModel().getColumn(col).getHeaderValue())) + 24);
+        table.getColumnExt(col).setPreferredWidth(w);
+        table.getColumnExt(col).setMaxWidth(w + 30);
     }
 
     /**
@@ -274,12 +319,26 @@ public class MonitorGantt2 extends JPanel implements IDetailPanel {
 
     private GanttTable getGanttDataToViewSqlId() {
         final GanttTable tableGanttSql;
-        boolean withExecs = execStats != null;
-        String[][] names = withExecs ? new String[][]{{columnNamesSqls[0][0], columnNamesSqls[0][1], columnNamesSqls[0][2],
-                Labels.getLabel("gui.gantt.execs"), Labels.getLabel("gui.gantt.tpe")}} : columnNamesSqls;
-        Object[][] rows = ganttDataByIdSqlId.getDataToGantt(3);
+        Map<String, PeriodComparison.ExecutionStats> stats = execStats;
+        core.sqlstats.SqlStats.Period real = realStats;
+        boolean withExecs = stats != null;
+        List<String> header = new ArrayList<>(Arrays.asList(columnNamesSqls[0]));
+        int realCol = -1;
+        if (real != null) {
+            realCol = header.size();
+            header.add(Labels.getLabel("gui.gantt.rexecs"));
+            header.add(Labels.getLabel("gui.gantt.rtpe"));
+        }
+        int estCol = -1;
         if (withExecs) {
-            rows = withExecutions(rows);
+            estCol = header.size();
+            header.add(Labels.getLabel("gui.gantt.execs"));
+            header.add(Labels.getLabel("gui.gantt.tpe"));
+        }
+        String[][] names = {header.toArray(new String[0])};
+        Object[][] rows = ganttDataByIdSqlId.getDataToGantt(3);
+        if (withExecs || real != null) {
+            rows = withExecutions(rows, real, stats);
         }
         // where each SQL is written in PL/SQL: a column only when some SQL has it
         String[] sources = sources(rows, 1);
@@ -305,18 +364,24 @@ public class MonitorGantt2 extends JPanel implements IDetailPanel {
         tableGanttSql.getJXTable().getColumnExt(0).setEditable(false);
         tableGanttSql.getJXTable().getColumnExt(1).setEditable(false);
         tableGanttSql.getJXTable().getColumnExt(2).setEditable(false);
-        if (withExecs) {
-            String tip = Labels.getLabel(execStatsTooLong ? "gui.gantt.execs.toolong" : "gui.gantt.execs.tooltip");
-            for (int c = 3; c <= 4; c++) {
-                tableGanttSql.getJXTable().getColumnExt(c).setEditable(false);
-                tableGanttSql.getJXTable().getColumnExt(c).setToolTipText(tip);
-                ((javax.swing.table.TableRowSorter<?>) tableGanttSql.getJXTable().getRowSorter())
-                        .setComparator(c, Comparator.naturalOrder());
+        javax.swing.table.DefaultTableCellRenderer right = new javax.swing.table.DefaultTableCellRenderer();
+        right.setHorizontalAlignment(SwingConstants.RIGHT);
+        int numbers = 3 + (real != null ? 2 : 0) + (withExecs ? 2 : 0); // the number columns end here
+        for (int c = 3; c < numbers; c++) {
+            JXTable t = tableGanttSql.getJXTable();
+            String tip;
+            if (c == realCol) {
+                tip = String.format(Labels.getLabel("gui.gantt.rexecs.tooltip"), readings(real));
+            } else if (c == realCol + 1 && realCol >= 0) {
+                tip = String.format(Labels.getLabel("gui.gantt.rtpe.tooltip"), readings(real));
+            } else {
+                tip = Labels.getLabel(execStatsTooLong ? "gui.gantt.execs.toolong" : "gui.gantt.execs.tooltip");
             }
-            javax.swing.table.DefaultTableCellRenderer right = new javax.swing.table.DefaultTableCellRenderer();
-            right.setHorizontalAlignment(SwingConstants.RIGHT);
-            tableGanttSql.getJXTable().getColumnExt(3).setCellRenderer(right);
-            tableGanttSql.getJXTable().getColumnExt(4).setCellRenderer(right);
+            t.getColumnExt(c).setEditable(false);
+            t.getColumnExt(c).setToolTipText(tip);
+            ((javax.swing.table.TableRowSorter<?>) t.getRowSorter()).setComparator(c, Comparator.naturalOrder());
+            t.getColumnExt(c).setCellRenderer(right);
+            narrow(t, c);
         }
 
         if (sourceCol >= 0) {
@@ -471,6 +536,9 @@ public class MonitorGantt2 extends JPanel implements IDetailPanel {
         header.add(Labels.getLabel("gui.export.col.samples"));
         header.addAll(Arrays.asList(columnNames).subList(1, columnNames.length));
         header.addAll(groups);
+        if (data == ganttDataByIdSqlId) {
+            withExecutionsCsv(header, rows);
+        }
         String[] sources = data == ganttDataByIdSqlId ? sources(rows, 2) : null;
         if (sources != null) { // where each SQL is written in PL/SQL, last column
             header.add(Labels.getLabel("gui.plsqlsource.column"));
@@ -484,6 +552,47 @@ public class MonitorGantt2 extends JPanel implements IDetailPanel {
         CsvExport.save(this, CsvExport.fileName(
                 storeManager.getConfigurationManager().getCurrentConfiguration().getConfigName(), tab,
                 (long) lastGanttParamIn.getBeginTime(), (long) lastGanttParamIn.getEndTime()), header, rows);
+    }
+
+    /**
+     * CSV of Top SQL: real executions and seconds per execution (v$sqlstats), then the estimated ones (samples);
+     * a minimum ("≥" in the table) has its own column
+     */
+    private void withExecutionsCsv(List<String> header, List<Object[]> rows) {
+        core.sqlstats.SqlStats.Period real = realStats;
+        Map<String, PeriodComparison.ExecutionStats> stats = execStats;
+        if (real == null && stats == null) {
+            return;
+        }
+        if (real != null) {
+            header.add(Labels.getLabel("gui.gantt.rexecs"));
+            header.add(Labels.getLabel("gui.gantt.rtpe") + " (s)");
+            header.add(Labels.getLabel("gui.gantt.rexecs") + " " + Labels.getLabel("gui.gantt.minimum"));
+        }
+        if (stats != null) {
+            header.add(Labels.getLabel("gui.gantt.execs"));
+            header.add(Labels.getLabel("gui.gantt.tpe") + " (s)");
+            header.add(Labels.getLabel("gui.gantt.execs") + " " + Labels.getLabel("gui.gantt.minimum"));
+        }
+        for (int r = 0; r < rows.size(); r++) {
+            Object[] row = rows.get(r);
+            String sqlId = String.valueOf(row[2]);
+            List<Object> values = new ArrayList<>(Arrays.asList(row));
+            if (real != null) {
+                core.sqlstats.SqlStats.Stat st = real.get(sqlId);
+                boolean known = st != null && !st.isUnknown();
+                values.add(known ? st.getExecutions() : null);
+                values.add(known && !Double.isNaN(st.secondsPerExecution()) ? st.secondsPerExecution() : null);
+                values.add(known ? Labels.getLabel(st.isComplete() ? "gui.gantt.no" : "gui.gantt.yes") : null);
+            }
+            if (stats != null) {
+                PeriodComparison.ExecutionStats e = stats.get(sqlId);
+                values.add(e == null ? null : e.getCount());
+                values.add(e == null || e.isShort() ? null : e.getSecondsPerExecution());
+                values.add(e == null ? null : Labels.getLabel(e.isShort() ? "gui.gantt.yes" : "gui.gantt.no"));
+            }
+            rows.set(r, values.toArray());
+        }
     }
 
     private void setTooltipAndPercent(GanttTable gantttable) {

@@ -58,6 +58,7 @@ public final class SqlTexts {
     /** SQL_IDs whose PL/SQL origin was asked by a tooltip: once per connection */
     private final Set<String> sourceAsked = ConcurrentHashMap.newKeySet();
     private final PlsqlSource plsqlSource;
+    private final core.sqlstats.SqlStats sqlStats;
     private volatile boolean cdbQuery = true;
 
     private SqlTexts(StoreManager storeManager, RemoteDBManager remoteDBManager) {
@@ -65,6 +66,7 @@ public final class SqlTexts {
         this.remoteDBManager = remoteDBManager;
         this.service = new SnapshotService(remoteDBManager);
         this.plsqlSource = new PlsqlSource(service);
+        this.sqlStats = new core.sqlstats.SqlStats(storeManager, service);
     }
 
     public static void configure(StoreManager storeManager, RemoteDBManager remoteDBManager) {
@@ -203,6 +205,24 @@ public final class SqlTexts {
             batch.stream().filter(id -> !found.contains(id)).forEach(notFound::add);
         }
         return saved;
+    }
+
+    /**
+     * Read the counters of v$sqlstats of the SQL_IDs seen in the last 30 minutes of samples and keep them (runs in
+     * the caller's thread)
+     *
+     * @return SQL_IDs read, -1 when the database could not be read
+     */
+    public int captureStats() {
+        IProfile iProfile = storeManager.getConfigurationManager().getIProfile();
+        if (iProfile == null || !iProfile.getProfileName().startsWith("Oracle") || remoteDBManager.getBasicDataSource() == null) {
+            return 0;
+        }
+        long time = sqlStats.readingTime();
+        if (time <= 0) {
+            return 0;
+        }
+        return sqlStats.capture(sqlIdsIn(time - core.sqlstats.SqlStats.TRACK_MS, time + 1), time);
     }
 
     /** Distinct SQL_IDs of the stored samples in [from, to) */

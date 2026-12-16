@@ -342,9 +342,39 @@ public class SqlDetail extends JFrame implements ActionListener {
         };
         show.run();
         texts.fetchSource(this.valueAtSqlId, show);
+        JPanel north = new JPanel();
+        north.setLayout(new javax.swing.BoxLayout(north, javax.swing.BoxLayout.Y_AXIS)); // hidden lines take no room
+        source.setAlignmentX(LEFT_ALIGNMENT);
+        north.add(source);
+        JLabel real = realExecutions();
+        if (real != null) {
+            real.setAlignmentX(LEFT_ALIGNMENT);
+            north.add(real);
+        }
         JPanel panel = new JPanel(new java.awt.BorderLayout());
-        panel.add(source, java.awt.BorderLayout.NORTH);
+        panel.add(north, java.awt.BorderLayout.NORTH);
         panel.add(text, java.awt.BorderLayout.CENTER);
         return panel;
+    }
+
+    /** Real executions of the SQL in the period (readings of v$sqlstats), null when not known */
+    private JLabel realExecutions() {
+        core.sqlstats.SqlStats.Period period = core.sqlstats.SqlStats.period(storeManager,
+                (long) ganttParam.getBeginTime(), (long) ganttParam.getEndTime());
+        core.sqlstats.SqlStats.Stat st = period == null ? null : period.get(this.valueAtSqlId);
+        if (st == null || st.isUnknown()) {
+            return null;
+        }
+        String count = (st.isComplete() ? "" : "≥ ") + new java.text.DecimalFormat("#,##0").format(st.getExecutions());
+        double perExec = st.secondsPerExecution();
+        double cpu = st.getExecutions() == 0 ? Double.NaN : st.getCpuUs() / 1e6 / st.getExecutions();
+        String gets = st.getExecutions() == 0 ? "—"
+                : new java.text.DecimalFormat("#,##0.#").format((double) st.getBufferGets() / st.getExecutions());
+        JLabel label = new JLabel(String.format(config.Labels.getLabel("gui.sqldetail.real"),
+                gui.util.Ui.period(period.getFrom(), period.getTo()), count,
+                gui.compare.ComparePanel.preciseTime(perExec), gui.compare.ComparePanel.preciseTime(cpu), gets));
+        label.setToolTipText(config.Labels.getLabel("gui.sqldetail.real.tooltip"));
+        label.setBorder(javax.swing.BorderFactory.createEmptyBorder(0, 4, 3, 4));
+        return label;
     }
 }

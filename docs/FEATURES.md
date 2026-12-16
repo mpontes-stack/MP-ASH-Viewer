@@ -32,8 +32,15 @@
 
 - Active sessions of the last hour by wait class (a point every ~16 s), updated while the app collects.
 - Select a range with the mouse: **Top sql & sessions** shows the SQL_IDs and sessions of that range with the share
-  of each wait class, the selected period, and for each SQL_ID the **executions** and **time per execution** (see
-  [Known limits](#known-limits)). Double click a SQL_ID or a session for its details.
+  of each wait class, the selected period, and for each SQL_ID the **executions** and **time per execution**:
+  - **Execs / Time/exec** (Oracle): real values from `v$sqlstats`, read every 10 minutes for the SQL_IDs seen in the
+    last 30 minutes. They appear when the selection holds two readings and count every execution of the SQL in the
+    database (loops of short executions included), whatever the filters. **"≥ N"** when part of the time is unknown
+    (the SQL was first read inside it, its cursor left the shared pool, or the app was closed for a while). The SQL
+    details show them too, with CPU and buffer gets per execution.
+  - **Est. execs / Est. time/exec**: estimated from the samples (see [Known limits](#known-limits)).
+
+  Double click a SQL_ID or a session for its details.
 - **Raw data**: the samples of the range, column by column, exportable to CSV.
 - **ASH Report**: the Oracle ASH report of the range (Diagnostics Pack, Enterprise Edition only).
 - **Locks**: the blocking tree of the range (see [Locks](#locks)).
@@ -100,7 +107,9 @@ Two periods of the local history side by side: **Period A (baseline)** and **Per
   A, B, an **A × B** bar (A gray, B orange, same scale for all rows), difference (blue up, green down), change, share
   and state (new, gone, up, down, stable).
 - **Plan (A → B)**: a SQL_ID that ran with a plan in B not seen in A is flagged (⚠ old plan → new plan).
-- **Executions A / B, Time/exec and Cause**: up because of more executions, slower executions or both.
+- **Execs A / B and Time/exec A / B** (by SQL_ID, Oracle): real values from `v$sqlstats` (as in Top sql).
+- **Est. execs A / B, Est. time/exec and Cause**: from the samples; up because of more executions, slower executions
+  or both.
 - Double click a row: both charts show that item only.
 
 ## Locks
@@ -196,7 +205,8 @@ refreshes (the first one reads twice, 3 s apart).
   like ~1 s each. In a test, 1,440,000 executions of 0.125 ms appeared as 242 "executions". When most executions of
   a SQL are seen in a single sample the app shows **"≥ N"** executions and **"< 1 s"** per execution, and no Cause;
   long executions (several seconds) are counted correctly (test: 80 executions of 3 s in the app, 3.007 s in
-  `v$sql`).
+  `v$sql`). That is why these columns are called **Est.**: the real **Execs** and **Time/exec** come from
+  `v$sqlstats` (Oracle), with a precision of 10 minutes (the time between two readings).
 - **Top Activity** is a trend view (a point every ~16 s); for what is happening this second use **Now: Sessions**.
 - **Oracle RAC**: not supported as a cluster; open one connection per instance.
 - **PostgreSQL** (reviewed in 1.2.0): Top Activity, History, Compare, filters, Group by, Top sql & sessions, Raw data,

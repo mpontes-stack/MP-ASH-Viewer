@@ -227,6 +227,17 @@ public final class HistoryBackup {
                 }
             }
 
+            // readings of v$sqlstats (real executions): the period and one interval around it
+            PrimaryIndex<Long, store.entity.database.SqlStatsSnap> stats = core.sqlstats.SqlStats.index(source);
+            PrimaryIndex<Long, store.entity.database.SqlStatsSnap> statsOut = core.sqlstats.SqlStats.index(t);
+            if (stats != null && statsOut != null) {
+                long around = core.sqlstats.SqlStats.INTERVAL_MS + 60_000L;
+                try (EntityCursor<store.entity.database.SqlStatsSnap> cursor =
+                             stats.entities(from - around, true, to + around, true)) {
+                    for (store.entity.database.SqlStatsSnap snap : cursor) statsOut.put(snap);
+                }
+            }
+
             advance(t, "StringParameterSeq", maxString);
             advance(t, "DoubleParameterSeq", maxDouble);
             advance(t, "AshParameterSeq", maxAshParameter);
@@ -512,6 +523,14 @@ public final class HistoryBackup {
             PrimaryIndex<String, ParamStringString> texts = t.getPrimaryIndex(String.class, ParamStringString.class);
             try (EntityCursor<ParamStringString> cursor = s.getPrimaryIndex(String.class, ParamStringString.class).entities()) {
                 for (ParamStringString text : cursor) texts.putNoOverwrite(text);
+            }
+            // readings of v$sqlstats (backups of older versions have none)
+            PrimaryIndex<Long, store.entity.database.SqlStatsSnap> stats = core.sqlstats.SqlStats.index(s);
+            PrimaryIndex<Long, store.entity.database.SqlStatsSnap> statsOut = core.sqlstats.SqlStats.index(t);
+            if (stats != null && statsOut != null) {
+                try (EntityCursor<store.entity.database.SqlStatsSnap> cursor = stats.entities()) {
+                    for (store.entity.database.SqlStatsSnap snap : cursor) statsOut.putNoOverwrite(snap);
+                }
             }
             t.sync();
             return imported;
