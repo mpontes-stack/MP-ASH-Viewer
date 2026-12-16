@@ -69,6 +69,15 @@ public final class Ui {
         return full.format(new java.util.Date(begin)) + "  –  " + (sameDay ? time : full).format(new java.util.Date(end));
     }
 
+    /** Tooltip of more than one line for a long text (plain text, escaped) */
+    public static String wrapTip(String text) {
+        if (text == null || text.length() < 90 || text.startsWith("<html>")) {
+            return text;
+        }
+        String escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        return "<html><div style='width:420px'>" + escaped + "</div></html>";
+    }
+
     private static int clamp(int v) {
         return Math.max(0, Math.min(255, v));
     }

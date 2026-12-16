@@ -828,8 +828,8 @@ public class ComparePanel extends JPanel implements IDetailPanel {
         }
         table.getColumnExt(ItemsModel.COL_BAR).setPreferredWidth(220);
         table.getColumnExt(ItemsModel.COL_BAR).setMinWidth(80);
-        String execsTip = Labels.getLabel("gui.compare.col.exec.tooltip");
-        String tpeTip = Labels.getLabel("gui.compare.col.tpe.tooltip");
+        String execsTip = gui.util.Ui.wrapTip(Labels.getLabel("gui.compare.col.exec.tooltip"));
+        String tpeTip = gui.util.Ui.wrapTip(Labels.getLabel("gui.compare.col.tpe.tooltip"));
         table.getColumnExt(ItemsModel.COL_EXEC_A).setToolTipText(execsTip);
         table.getColumnExt(ItemsModel.COL_EXEC_B).setToolTipText(execsTip);
         table.getColumnExt(ItemsModel.COL_TPE_A).setToolTipText(tpeTip);
@@ -847,7 +847,7 @@ public class ComparePanel extends JPanel implements IDetailPanel {
             table.getColumnExt(i).setPreferredWidth(w);
             table.getColumnExt(i).setMaxWidth(w + 30);
         }
-        table.getColumnExt(ItemsModel.COL_CAUSE).setToolTipText(Labels.getLabel("gui.compare.col.cause.tooltip"));
+        table.getColumnExt(ItemsModel.COL_CAUSE).setToolTipText(gui.util.Ui.wrapTip(Labels.getLabel("gui.compare.col.cause.tooltip")));
         // hide after taking the columns by index (view index = model index while all are visible)
         List<org.jdesktop.swingx.table.TableColumnExt> columns = new ArrayList<>();
         for (int i = 0; i < model.getColumnCount(); i++) {
@@ -863,7 +863,7 @@ public class ComparePanel extends JPanel implements IDetailPanel {
 
     /** Tooltip of a real column with the readings of its period ("—" when the period has none) */
     private static String readingsTip(String format, core.sqlstats.SqlStats.Period period) {
-        return String.format(format, period == null ? "—" : gui.util.Ui.period(period.getFrom(), period.getTo()));
+        return gui.util.Ui.wrapTip(String.format(format, period == null ? "—" : gui.util.Ui.period(period.getFrom(), period.getTo())));
     }
 
     static Color increaseColor(boolean dark) {
@@ -1017,7 +1017,9 @@ public class ComparePanel extends JPanel implements IDetailPanel {
                         modelCol == ItemsModel.COL_REXEC_A);
                 setText(st == null ? "—" : (st.isComplete() ? "" : "≥ ") + new DecimalFormat("#,##0", SYMBOLS).format(v));
             } else if (modelCol == ItemsModel.COL_RTPE_A || modelCol == ItemsModel.COL_RTPE_B) {
-                setText(preciseTime(v));
+                core.sqlstats.SqlStats.Stat st = ((ItemsModel) table.getModel()).real(table.convertRowIndexToModel(row),
+                        modelCol == ItemsModel.COL_RTPE_A);
+                setText(st != null && st.isRunning() ? Labels.getLabel("gui.real.running") : preciseTime(v));
             } else if (modelCol == ItemsModel.COL_EXEC_A || modelCol == ItemsModel.COL_EXEC_B) {
                 // short executions: the samples see at most one per interval, the count is a minimum
                 boolean isShort = ((ItemsModel) table.getModel()).isShort(table.convertRowIndexToModel(row), modelCol == ItemsModel.COL_EXEC_A);

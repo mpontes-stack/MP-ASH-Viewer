@@ -240,6 +240,9 @@ public class MonitorGantt2 extends JPanel implements IDetailPanel {
     }
 
     private static ExecCell realTime(core.sqlstats.SqlStats.Stat st) {
+        if (st != null && st.isRunning()) { // sorted with the slowest: it has not ended
+            return new ExecCell(st.getElapsedUs() / 1e6, Labels.getLabel("gui.real.running"));
+        }
         double t = st == null || st.isUnknown() ? Double.NaN : st.secondsPerExecution();
         return new ExecCell(Double.isNaN(t) ? -1 : t, gui.compare.ComparePanel.preciseTime(t));
     }
@@ -378,7 +381,7 @@ public class MonitorGantt2 extends JPanel implements IDetailPanel {
                 tip = Labels.getLabel(execStatsTooLong ? "gui.gantt.execs.toolong" : "gui.gantt.execs.tooltip");
             }
             t.getColumnExt(c).setEditable(false);
-            t.getColumnExt(c).setToolTipText(tip);
+            t.getColumnExt(c).setToolTipText(gui.util.Ui.wrapTip(tip));
             ((javax.swing.table.TableRowSorter<?>) t.getRowSorter()).setComparator(c, Comparator.naturalOrder());
             t.getColumnExt(c).setCellRenderer(right);
             narrow(t, c);
@@ -386,7 +389,7 @@ public class MonitorGantt2 extends JPanel implements IDetailPanel {
 
         if (sourceCol >= 0) {
             tableGanttSql.getJXTable().getColumnExt(sourceCol).setEditable(false);
-            tableGanttSql.getJXTable().getColumnExt(sourceCol).setToolTipText(Labels.getLabel("gui.plsqlsource.tooltip"));
+            tableGanttSql.getJXTable().getColumnExt(sourceCol).setToolTipText(gui.util.Ui.wrapTip(Labels.getLabel("gui.plsqlsource.tooltip")));
             tableGanttSql.getJXTable().getColumnExt(sourceCol).setPreferredWidth(260); // OWNER.PACKAGE.PROCEDURE
         }
 

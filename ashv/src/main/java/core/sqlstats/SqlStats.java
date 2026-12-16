@@ -254,6 +254,14 @@ public final class SqlStats {
             return executions == 0 ? Double.NaN : elapsedUs / 1e6 / executions;
         }
 
+        /**
+         * Time used but no execution started in the period: a long execution that started before (v$sqlstats counts
+         * an execution when it starts)
+         */
+        public boolean isRunning() {
+            return executions == 0 && elapsedUs > 0 && !isUnknown();
+        }
+
         /** Nothing known: incomplete and no execution counted */
         public boolean isUnknown() {
             return !complete && executions == 0;

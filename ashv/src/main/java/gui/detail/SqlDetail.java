@@ -367,13 +367,15 @@ public class SqlDetail extends JFrame implements ActionListener {
         }
         String count = (st.isComplete() ? "" : "≥ ") + new java.text.DecimalFormat("#,##0").format(st.getExecutions());
         double perExec = st.secondsPerExecution();
+        String perExecText = st.isRunning() ? config.Labels.getLabel("gui.real.running")
+                : gui.compare.ComparePanel.preciseTime(perExec);
         double cpu = st.getExecutions() == 0 ? Double.NaN : st.getCpuUs() / 1e6 / st.getExecutions();
         String gets = st.getExecutions() == 0 ? "—"
                 : new java.text.DecimalFormat("#,##0.#").format((double) st.getBufferGets() / st.getExecutions());
         JLabel label = new JLabel(String.format(config.Labels.getLabel("gui.sqldetail.real"),
                 gui.util.Ui.period(period.getFrom(), period.getTo()), count,
-                gui.compare.ComparePanel.preciseTime(perExec), gui.compare.ComparePanel.preciseTime(cpu), gets));
-        label.setToolTipText(config.Labels.getLabel("gui.sqldetail.real.tooltip"));
+                perExecText, gui.compare.ComparePanel.preciseTime(cpu), gets));
+        label.setToolTipText(gui.util.Ui.wrapTip(config.Labels.getLabel("gui.sqldetail.real.tooltip")));
         label.setBorder(javax.swing.BorderFactory.createEmptyBorder(0, 4, 3, 4));
         return label;
     }
